@@ -1,6 +1,10 @@
 {
   "crons": [
     {
+      "path": "/api/cron/book-launch-sequence",
+      "schedule": "0 15 * * *"
+    },
+    {
       "path": "/api/cron/free-chapter-sequence",
       "schedule": "0 15 * * *"
     }

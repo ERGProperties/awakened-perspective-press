@@ -7,9 +7,6 @@ import { createDownloadToken } from "@/lib/download-token";
 
 export const runtime = "nodejs";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
-const resend = new Resend(process.env.RESEND_API_KEY);
-
 const publisherEmail = "gary@awakenedperspectivepress.com";
 const metaPixelId = "1057775080418962";
 
@@ -96,7 +93,6 @@ async function sendMetaPurchaseEvent({
   }
 }
 
-
 const PHYSICAL: Record<string, { env: string; label: string; cents: number; box?: boolean }> = {
   "understanding-external-reflections-hardcover": { env:"STRIPE_PRICE_ID_UER_HARDCOVER", label:"Understanding External Reflections — Hardcover", cents:2699 },
   "abundance-abounds-hardcover": { env:"STRIPE_PRICE_ID_ABUNDANCE_HARDCOVER", label:"Abundance Abounds — Hardcover", cents:2699 },
@@ -107,7 +103,11 @@ type ShipDetails = { name?:string|null; address?:{line1?:string|null;line2?:stri
 function htmlSafe(s:string):string {
   return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c] ?? c));
 }
-async function processPhysicalOrder(session:Stripe.Checkout.Session):Promise<void> {
+async function processPhysicalOrder(
+  session: Stripe.Checkout.Session,
+  stripe: Stripe,
+  resend: Resend
+): Promise<void> {
   const product=PHYSICAL[session.metadata?.product ?? ""];
   if (!product) throw new Error("Unknown physical book product.");
   const email=session.customer_details?.email ?? session.customer_email;
@@ -161,6 +161,20 @@ async function processPhysicalOrder(session:Stripe.Checkout.Session):Promise<voi
 export async function POST(request: Request) {
   const signature = request.headers.get("stripe-signature");
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
+  const resendApiKey = process.env.RESEND_API_KEY;
+
+  if (!stripeSecretKey || !resendApiKey) {
+    console.error("Stripe or Resend API configuration is missing.");
+
+    return NextResponse.json(
+      { error: "Payment processing is temporarily unavailable." },
+      { status: 500 }
+    );
+  }
+
+  const stripe = new Stripe(stripeSecretKey);
+  const resend = new Resend(resendApiKey);
 
   if (!signature || !webhookSecret) {
     return NextResponse.json(
@@ -194,7 +208,7 @@ export async function POST(request: Request) {
     const session = event.data.object as Stripe.Checkout.Session;
 
     if (session.metadata?.order_type === "physical_book") {
-      await processPhysicalOrder(session);
+      await processPhysicalOrder(session, stripe, resend);
       return NextResponse.json({ received: true });
     }
 
