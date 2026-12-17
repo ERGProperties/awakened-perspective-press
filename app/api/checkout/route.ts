@@ -2,15 +2,15 @@ import { NextResponse } from "next/server";
 import Stripe from "stripe";
 
 export const runtime = "nodejs";
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+export const dynamic = "force-dynamic";
 
 export async function POST() {
   try {
+    const secretKey = process.env.STRIPE_SECRET_KEY;
     const priceId = process.env.STRIPE_PRICE_ID;
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
 
-    if (!priceId || !siteUrl || !process.env.STRIPE_SECRET_KEY) {
+    if (!secretKey || !priceId || !siteUrl) {
       console.error("Stripe checkout environment variables are missing.");
 
       return NextResponse.json(
@@ -18,6 +18,9 @@ export async function POST() {
         { status: 500 }
       );
     }
+
+    // Initialize Stripe only when a checkout request arrives.
+    const stripe = new Stripe(secretKey);
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
