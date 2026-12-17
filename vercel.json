@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/free-chapter-sequence",
+      "schedule": "0 15 * * *"
+    }
+  ]
+}
