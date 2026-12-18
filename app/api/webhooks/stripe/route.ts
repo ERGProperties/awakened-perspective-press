@@ -16,14 +16,23 @@ function hashEmail(email: string): string {
     .digest("hex");
 }
 
+// Send verified purchases to Meta Conversions API.
 async function sendMetaPurchaseEvent({
   email,
   sessionId,
   eventTime,
+  value,
+  contentName,
+  contentIds,
+  eventSourceUrl,
 }: {
   email: string;
   sessionId: string;
   eventTime: number;
+  value: number;
+  contentName: string;
+  contentIds: string[];
+  eventSourceUrl: string;
 }): Promise<void> {
   const accessToken = process.env.META_CONVERSIONS_API_TOKEN;
 
@@ -47,20 +56,16 @@ async function sendMetaPurchaseEvent({
               event_time: eventTime,
               event_id: `purchase_${sessionId}`,
               action_source: "website",
-              event_source_url:
-                "https://www.awakenedperspectivepress.com/book-launch/purchase-success",
+              event_source_url: eventSourceUrl,
               user_data: {
                 em: [hashEmail(email)],
               },
               custom_data: {
                 currency: "USD",
-                value: 7.99,
-                content_name:
-                  "Understanding External Reflections: An Unorthodox Conversation",
+                value,
+                content_name: contentName,
                 content_type: "product",
-                content_ids: [
-                  "understanding-external-reflections-ebook",
-                ],
+                content_ids: contentIds,
               },
             },
           ],
@@ -88,76 +93,258 @@ async function sendMetaPurchaseEvent({
       result.events_received
     );
   } catch (error) {
-    // Tracking failures must not interrupt a paid order.
+    // Tracking failures must never interrupt a paid order.
     console.error("Meta Conversions API request failed:", error);
   }
 }
 
-const PHYSICAL: Record<string, { env: string; label: string; cents: number; box?: boolean }> = {
-  "understanding-external-reflections-hardcover": { env:"STRIPE_PRICE_ID_UER_HARDCOVER", label:"Understanding External Reflections — Hardcover", cents:2699 },
-  "abundance-abounds-hardcover": { env:"STRIPE_PRICE_ID_ABUNDANCE_HARDCOVER", label:"Abundance Abounds — Hardcover", cents:2699 },
-  "finding-greatest-joy-hardcover": { env:"STRIPE_PRICE_ID_FINDING_JOY_HARDCOVER", label:"Finding Greatest Joy — Hardcover", cents:2699 },
-  "conversations-with-my-inner-being-box-set": { env:"STRIPE_PRICE_ID_CONVERSATIONS_BOX_SET", label:"Conversations With My Inner Being — Three-Book Hardcover Box Set", cents:6999, box:true },
+const PHYSICAL: Record<
+  string,
+  { env: string; label: string; cents: number; box?: boolean }
+> = {
+  "understanding-external-reflections-hardcover": {
+    env: "STRIPE_PRICE_ID_UER_HARDCOVER",
+    label: "Understanding External Reflections — Hardcover",
+    cents: 2699,
+  },
+  "abundance-abounds-hardcover": {
+    env: "STRIPE_PRICE_ID_ABUNDANCE_HARDCOVER",
+    label: "Abundance Abounds — Hardcover",
+    cents: 2699,
+  },
+  "finding-greatest-joy-hardcover": {
+    env: "STRIPE_PRICE_ID_FINDING_JOY_HARDCOVER",
+    label: "Finding Greatest Joy — Hardcover",
+    cents: 2699,
+  },
+  "conversations-with-my-inner-being-box-set": {
+    env: "STRIPE_PRICE_ID_CONVERSATIONS_BOX_SET",
+    label:
+      "Conversations With My Inner Being — Three-Book Hardcover Box Set",
+    cents: 6999,
+    box: true,
+  },
 };
-type ShipDetails = { name?:string|null; address?:{line1?:string|null;line2?:string|null;city?:string|null;state?:string|null;postal_code?:string|null;country?:string|null}|null };
-function htmlSafe(s:string):string {
-  return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c] ?? c));
+
+type ShipDetails = {
+  name?: string | null;
+  address?: {
+    line1?: string | null;
+    line2?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
+    country?: string | null;
+  } | null;
+};
+
+function htmlSafe(s: string): string {
+  return s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c] ?? c
+  );
 }
+
+// Existing physical book order processing.
 async function processPhysicalOrder(
   session: Stripe.Checkout.Session,
   stripe: Stripe,
   resend: Resend
 ): Promise<void> {
-  const product=PHYSICAL[session.metadata?.product ?? ""];
-  if (!product) throw new Error("Unknown physical book product.");
-  const email=session.customer_details?.email ?? session.customer_email;
-  const priceId=process.env[product.env];
-  if (session.payment_status!=="paid" || session.mode!=="payment" || !email || !priceId ||
-      session.amount_total!==product.cents || session.currency!=="usd") {
+  const product = PHYSICAL[session.metadata?.product ?? ""];
+
+  if (!product) {
+    throw new Error("Unknown physical book product.");
+  }
+
+  const email =
+    session.customer_details?.email ?? session.customer_email;
+  const priceId = process.env[product.env];
+
+  if (
+    session.payment_status !== "paid" ||
+    session.mode !== "payment" ||
+    !email ||
+    !priceId ||
+    session.amount_total !== product.cents ||
+    session.currency !== "usd"
+  ) {
     throw new Error("Physical order payment verification failed.");
   }
-  const items=await stripe.checkout.sessions.listLineItems(session.id,{limit:5});
-  if (!items.data.some(i=>i.price?.id===priceId && i.quantity===1 && i.amount_total===product.cents)) {
+
+  const items = await stripe.checkout.sessions.listLineItems(
+    session.id,
+    { limit: 5 }
+  );
+
+  if (
+    !items.data.some(
+      (i) =>
+        i.price?.id === priceId &&
+        i.quantity === 1 &&
+        i.amount_total === product.cents
+    )
+  ) {
     throw new Error("Physical order line item verification failed.");
   }
-  const s=session as Stripe.Checkout.Session & {
-    collected_information?:{shipping_details?:ShipDetails|null};
-    shipping_details?:ShipDetails|null;
+
+  const s = session as Stripe.Checkout.Session & {
+    collected_information?: {
+      shipping_details?: ShipDetails | null;
+    };
+    shipping_details?: ShipDetails | null;
   };
-  const ship=s.collected_information?.shipping_details ?? s.shipping_details;
-  const a=ship?.address;
-  if (!a?.line1 || !a.postal_code) throw new Error("Paid physical order has no complete shipping address.");
-  const address=[ship?.name,a.line1,a.line2,[a.city,a.state,a.postal_code].filter(Boolean).join(", "),a.country].filter(Boolean).join("\n");
-  const intent=typeof session.payment_intent==="string"?session.payment_intent:null;
-  const purchase=await prisma.purchase.upsert({
-    where:{stripeSessionId:session.id},
-    create:{stripeSessionId:session.id,stripePaymentIntentId:intent,email,productName:product.label,amountPaid:session.amount_total,currency:session.currency,paymentStatus:"paid"},
-    update:{stripePaymentIntentId:intent,email,productName:product.label,amountPaid:session.amount_total,currency:session.currency,paymentStatus:"paid"},
+
+  const ship =
+    s.collected_information?.shipping_details ?? s.shipping_details;
+  const a = ship?.address;
+
+  if (!a?.line1 || !a.postal_code) {
+    throw new Error("Paid physical order has no complete shipping address.");
+  }
+
+  const address = [
+    ship?.name,
+    a.line1,
+    a.line2,
+    [a.city, a.state, a.postal_code]
+      .filter(Boolean)
+      .join(", "),
+    a.country,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const intent =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : null;
+
+  const purchase = await prisma.purchase.upsert({
+    where: { stripeSessionId: session.id },
+    create: {
+      stripeSessionId: session.id,
+      stripePaymentIntentId: intent,
+      email,
+      productName: product.label,
+      amountPaid: session.amount_total,
+      currency: session.currency,
+      paymentStatus: "paid",
+    },
+    update: {
+      stripePaymentIntentId: intent,
+      email,
+      productName: product.label,
+      amountPaid: session.amount_total,
+      currency: session.currency,
+      paymentStatus: "paid",
+    },
   });
+
   if (purchase.emailSentAt) return;
-  const amount=(session.amount_total/100).toFixed(2);
-  const fulfillment=product.box
+
+  const amount = (session.amount_total / 100).toFixed(2);
+
+  const fulfillment = product.box
     ? "BOX SET: Fulfill three hardcovers — Understanding External Reflections, Abundance Abounds, and Finding Greatest Joy — PLUS one complimentary paperback of Awakening: A Different Perspective Is a Better Understanding."
     : "Fulfill one hardcover copy of the purchased title.";
-  const pub=await resend.emails.send({
-    from:"Awakened Perspective Press <hello@awakenedperspectivepress.com>",to:[publisherEmail],replyTo:email,
-    subject:"PAID PHYSICAL BOOK ORDER — "+product.label,
-    html:"<h1>New Paid Physical Book Order</h1><p><b>Product:</b> "+htmlSafe(product.label)+"</p><p><b>Amount paid:</b> $"+amount+" USD</p><p><b>Customer:</b> "+htmlSafe(email)+"</p><p><b>Stripe session:</b> "+htmlSafe(session.id)+"</p><h2>Ship to</h2><p>"+htmlSafe(address).replace(/\n/g,"<br>")+"</p><h2>Printer fulfillment instructions</h2><p>"+htmlSafe(fulfillment)+"</p><p>Free U.S. shipping. Arrange printing and shipment manually; no shipment is booked automatically.</p>",
-    text:["PAID PHYSICAL BOOK ORDER","Product: "+product.label,"Amount paid: $"+amount+" USD","Customer: "+email,"Stripe session: "+session.id,"","SHIP TO",address,"","PRINTER INSTRUCTIONS",fulfillment,"Free U.S. shipping. Arrange printing and shipment manually."].join("\n"),
-  },{idempotencyKey:"publisher-order-"+session.id});
-  if(pub.error) throw new Error("Publisher order notification failed: "+pub.error.message);
-  const customer=await resend.emails.send({
-    from:"Awakened Perspective Press <hello@awakenedperspectivepress.com>",to:[email],
-    subject:"Your Awakened Perspective Press order is confirmed",
-    html:"<h1>Thank you for your order.</h1><p>We received your payment for <b>"+htmlSafe(product.label)+"</b>.</p><p>Amount paid: $"+amount+" USD.</p><p>Your order includes free shipping within the United States.</p>"+
-      (product.box?"<p>Your box set includes all three hardcover books and a complimentary paperback copy of <i>Awakening: A Different Perspective Is a Better Understanding</i>.</p>":"")+
-      "<p>We will use the shipping address provided at checkout to arrange fulfillment.</p><p>Awakened Perspective Press</p>",
-    text:["Thank you for your order.","Product: "+product.label,"Amount paid: $"+amount+" USD","Free U.S. shipping.",...(product.box?["Includes three hardcovers plus a complimentary paperback of Awakening: A Different Perspective Is a Better Understanding."]:[]),"We will use your checkout shipping address to arrange fulfillment."].join("\n"),
-  },{idempotencyKey:"customer-order-confirmation-"+session.id});
-  if(customer.error) throw new Error("Customer order confirmation failed: "+customer.error.message);
-  await prisma.purchase.update({where:{stripeSessionId:session.id},data:{emailSentAt:new Date()}});
+
+  const pub = await resend.emails.send(
+    {
+      from: "Awakened Perspective Press <hello@awakenedperspectivepress.com>",
+      to: [publisherEmail],
+      replyTo: email,
+      subject: "PAID PHYSICAL BOOK ORDER — " + product.label,
+      html:
+        "<h1>New Paid Physical Book Order</h1>" +
+        "<p><b>Product:</b> " +
+        htmlSafe(product.label) +
+        "</p><p><b>Amount paid:</b> $" +
+        amount +
+        " USD</p><p><b>Customer:</b> " +
+        htmlSafe(email) +
+        "</p><p><b>Stripe session:</b> " +
+        htmlSafe(session.id) +
+        "</p><h2>Ship to</h2><p>" +
+        htmlSafe(address).replace(/\n/g, "<br>") +
+        "</p><h2>Printer fulfillment instructions</h2><p>" +
+        htmlSafe(fulfillment) +
+        "</p><p>Free U.S. shipping. Arrange printing and shipment manually; no shipment is booked automatically.</p>",
+      text: [
+        "PAID PHYSICAL BOOK ORDER",
+        "Product: " + product.label,
+        "Amount paid: $" + amount + " USD",
+        "Customer: " + email,
+        "Stripe session: " + session.id,
+        "",
+        "SHIP TO",
+        address,
+        "",
+        "PRINTER INSTRUCTIONS",
+        fulfillment,
+        "Free U.S. shipping. Arrange printing and shipment manually.",
+      ].join("\n"),
+    },
+    { idempotencyKey: "publisher-order-" + session.id }
+  );
+
+  if (pub.error) {
+    throw new Error(
+      "Publisher order notification failed: " + pub.error.message
+    );
+  }
+
+  const customer = await resend.emails.send(
+    {
+      from: "Awakened Perspective Press <hello@awakenedperspectivepress.com>",
+      to: [email],
+      subject: "Your Awakened Perspective Press order is confirmed",
+      html:
+        "<h1>Thank you for your order.</h1><p>We received your payment for <b>" +
+        htmlSafe(product.label) +
+        "</b>.</p><p>Amount paid: $" +
+        amount +
+        " USD.</p><p>Your order includes free shipping within the United States.</p>" +
+        (product.box
+          ? "<p>Your box set includes all three hardcover books and a complimentary paperback copy of <i>Awakening: A Different Perspective Is a Better Understanding</i>.</p>"
+          : "") +
+        "<p>We will use the shipping address provided at checkout to arrange fulfillment.</p><p>Awakened Perspective Press</p>",
+      text: [
+        "Thank you for your order.",
+        "Product: " + product.label,
+        "Amount paid: $" + amount + " USD",
+        "Free U.S. shipping.",
+        ...(product.box
+          ? [
+              "Includes three hardcovers plus a complimentary paperback of Awakening: A Different Perspective Is a Better Understanding.",
+            ]
+          : []),
+        "We will use your checkout shipping address to arrange fulfillment.",
+      ].join("\n"),
+    },
+    { idempotencyKey: "customer-order-confirmation-" + session.id }
+  );
+
+  if (customer.error) {
+    throw new Error(
+      "Customer order confirmation failed: " + customer.error.message
+    );
+  }
+
+  await prisma.purchase.update({
+    where: { stripeSessionId: session.id },
+    data: { emailSentAt: new Date() },
+  });
 }
 
+// Digital eBook products and their entitlements.
 const DIGITAL_PRODUCTS: Record<
   string,
   {
@@ -187,7 +374,8 @@ const DIGITAL_PRODUCTS: Record<
   },
   "complete-digital-collection": {
     env: "STRIPE_PRICE_ID_DIGITAL_COLLECTION",
-    label: "Conversations With My Inner Being — Complete Digital Collection",
+    label:
+      "Conversations With My Inner Being — Complete Digital Collection",
     cents: 1499,
     books: [
       "understanding-external-reflections",
@@ -197,6 +385,7 @@ const DIGITAL_PRODUCTS: Record<
   },
 };
 
+// Process a verified digital purchase, deliver PDFs, and report Purchase to Meta.
 async function processDigitalOrder(
   session: Stripe.Checkout.Session,
   stripe: Stripe,
@@ -255,6 +444,7 @@ async function processDigitalOrder(
   }
 
   const { token, tokenHash } = createDownloadToken(session.id);
+
   const paymentIntentId =
     typeof session.payment_intent === "string"
       ? session.payment_intent
@@ -289,6 +479,19 @@ async function processDigitalOrder(
     },
   });
 
+  // Send Purchase to the selected Meta Pixel after Stripe verification.
+  // The stable event ID helps Meta identify webhook retries as the same order.
+  await sendMetaPurchaseEvent({
+    email,
+    sessionId: session.id,
+    eventTime,
+    value: product.cents / 100,
+    contentName: product.label,
+    contentIds: [productKey],
+    eventSourceUrl: `${siteUrl}/digital-collection`,
+  });
+
+  // Do not resend delivery emails if they have already been sent.
   if (purchase.emailSentAt) return;
 
   const downloadLinks = product.books.map((book) => {
@@ -307,6 +510,7 @@ async function processDigitalOrder(
   });
 
   const amount = (product.cents / 100).toFixed(2);
+
   const htmlLinks = downloadLinks
     .map(
       (link) =>
@@ -447,16 +651,25 @@ export async function POST(request: Request) {
   try {
     const session = event.data.object as Stripe.Checkout.Session;
 
+    // Existing physical-book order processing.
     if (session.metadata?.order_type === "physical_book") {
       await processPhysicalOrder(session, stripe, resend);
       return NextResponse.json({ received: true });
     }
 
-if (session.metadata?.order_type === "digital_ebook") {
-  await processDigitalOrder(session, stripe, resend, event.created);
-  return NextResponse.json({ received: true });
-}
+    // New digital eBook order processing.
+    if (session.metadata?.order_type === "digital_ebook") {
+      await processDigitalOrder(
+        session,
+        stripe,
+        resend,
+        event.created
+      );
 
+      return NextResponse.json({ received: true });
+    }
+
+    // Original Book 1 eBook checkout compatibility.
     if (
       session.payment_status !== "paid" ||
       session.mode !== "payment" ||
@@ -466,7 +679,8 @@ if (session.metadata?.order_type === "digital_ebook") {
       return NextResponse.json({ received: true });
     }
 
-    const email = session.customer_details?.email;
+    const email =
+      session.customer_details?.email ?? session.customer_email;
     const priceId = process.env.STRIPE_PRICE_ID;
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
 
@@ -532,12 +746,16 @@ if (session.metadata?.order_type === "digital_ebook") {
       },
     });
 
-    // Send the verified purchase to Meta's Conversions API.
-    // The stable event ID helps identify this specific order.
+    // Track the original Book 1 purchase.
     await sendMetaPurchaseEvent({
       email,
       sessionId: session.id,
       eventTime: event.created,
+      value: 7.99,
+      contentName: "Understanding External Reflections eBook",
+      contentIds: ["understanding-external-reflections-ebook"],
+      eventSourceUrl:
+        `${siteUrl}/digital-collection`,
     });
 
     // Send the publisher order notification.
@@ -553,8 +771,8 @@ if (session.metadata?.order_type === "digital_ebook") {
             <p>A successful payment has been received.</p>
             <p><strong>Book:</strong> Understanding External Reflections: An Unorthodox Conversation</p>
             <p><strong>Amount paid:</strong> $7.99 USD</p>
-            <p><strong>Customer email:</strong> ${email}</p>
-            <p><strong>Stripe Checkout Session:</strong> ${session.id}</p>
+            <p><strong>Customer email:</strong> ${htmlSafe(email)}</p>
+            <p><strong>Stripe Checkout Session:</strong> ${htmlSafe(session.id)}</p>
             <p><strong>Payment status:</strong> Paid</p>
             <p>The customer download delivery workflow has been processed separately.</p>
             <p>Awakened Perspective Press</p>

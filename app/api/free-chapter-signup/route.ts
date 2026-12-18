@@ -1,10 +1,87 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { prisma } from "@/lib/prisma";
+import { createHash, randomUUID } from "node:crypto";
 
 export const runtime = "nodejs";
 
+const META_PIXEL_ID = "1057775080418962";
 const PREVIEW_PDF_URL = process.env.FREE_CHAPTER_PDF_URL;
+
+function hashEmail(email: string): string {
+  return createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex");
+}
+
+async function sendMetaLeadEvent({
+  email,
+  eventSourceUrl,
+  request,
+}: {
+  email: string;
+  eventSourceUrl: string;
+  request: Request;
+}): Promise<void> {
+  const accessToken = process.env.META_CONVERSIONS_API_TOKEN;
+
+  if (!accessToken) {
+    console.error("Meta Conversions API token is not configured.");
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/v26.0/${META_PIXEL_ID}/events?access_token=${encodeURIComponent(accessToken)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          data: [
+            {
+              event_name: "Lead",
+              event_time: Math.floor(Date.now() / 1000),
+              event_id: `lead_${randomUUID()}`,
+              action_source: "website",
+              event_source_url: eventSourceUrl,
+              user_data: {
+                em: [hashEmail(email)],
+                client_ip_address:
+                  request.headers
+                    .get("x-forwarded-for")
+                    ?.split(",")[0]
+                    ?.trim(),
+                client_user_agent:
+                  request.headers.get("user-agent") ?? undefined,
+              },
+            },
+          ],
+        }),
+        cache: "no-store",
+      }
+    );
+
+    if (!response.ok) {
+      console.error(
+        "Meta Lead event failed:",
+        response.status,
+        await response.text()
+      );
+      return;
+    }
+
+    const result = await response.json();
+
+    console.info(
+      "Meta Lead event accepted:",
+      result.events_received
+    );
+  } catch (error) {
+    console.error("Meta Lead event request failed:", error);
+  }
+}
 
 function redirectToPage(origin: string, error?: string) {
   const path = error ? "/free-chapter" : "/free-chapter/thank-you";
@@ -103,7 +180,9 @@ export async function POST(request: Request) {
           unsubscribedAt: null,
           source: "free-chapter-preview",
           sequenceStep: 0,
-          nextEmailAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+          nextEmailAt: new Date(
+            now.getTime() + 24 * 60 * 60 * 1000
+          ),
         },
       });
     } else if (
@@ -119,7 +198,9 @@ export async function POST(request: Request) {
           consentedAt: now,
           source: "free-chapter-preview",
           sequenceStep: 0,
-          nextEmailAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+          nextEmailAt: new Date(
+            now.getTime() + 24 * 60 * 60 * 1000
+          ),
         },
       });
     }
@@ -193,6 +274,13 @@ export async function POST(request: Request) {
       console.error("Free chapter email delivery failed:", error);
       return redirectToPage(origin, "delivery");
     }
+
+    // Track a successful free-chapter request with Meta.
+    await sendMetaLeadEvent({
+      email,
+      eventSourceUrl: `${origin}/free-chapter`,
+      request,
+    });
 
     return redirectToPage(origin);
   } catch (error) {
