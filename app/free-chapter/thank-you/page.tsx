@@ -44,7 +44,7 @@ export default function FreeChapterThankYouPage() {
 
         <div className="mt-16 border-t border-white/10 pt-12">
           <p className="text-xs font-bold uppercase tracking-[.3em] text-amber-300">
-            The complete collection
+            Continue the journey
           </p>
 
           <h2 className="mt-5 font-serif text-3xl font-semibold sm:text-4xl">
@@ -66,12 +66,20 @@ export default function FreeChapterThankYouPage() {
             />
           </div>
 
+          <p className="mt-8 text-sm font-semibold uppercase tracking-wider text-amber-200">
+            Get all three digital books for $14.99
+          </p>
+
           <Link
-            href="/conversations-with-my-inner-being"
-            className="mt-10 inline-flex items-center justify-center rounded-full bg-amber-300 px-8 py-4 font-bold text-[#071b33] transition hover:bg-amber-200"
+            href="/digital-collection"
+            className="mt-5 inline-flex items-center justify-center rounded-full bg-amber-300 px-8 py-4 font-bold text-[#071b33] transition hover:bg-amber-200"
           >
-            Explore the Three-Book Collection
+            Get the Complete Digital Collection
           </Link>
+
+          <p className="mt-4 text-xs text-slate-400">
+            Or explore the individual eBooks, each available for $7.99.
+          </p>
         </div>
 
         <p className="mt-16 text-sm text-slate-400">

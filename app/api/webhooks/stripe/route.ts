@@ -158,6 +158,246 @@ async function processPhysicalOrder(
   await prisma.purchase.update({where:{stripeSessionId:session.id},data:{emailSentAt:new Date()}});
 }
 
+const DIGITAL_PRODUCTS: Record<
+  string,
+  {
+    env: string;
+    label: string;
+    cents: number;
+    books: string[];
+  }
+> = {
+  "understanding-external-reflections-ebook": {
+    env: "STRIPE_PRICE_ID_UER_EBOOK",
+    label: "Understanding External Reflections — eBook",
+    cents: 799,
+    books: ["understanding-external-reflections"],
+  },
+  "abundance-abounds-ebook": {
+    env: "STRIPE_PRICE_ID_ABUNDANCE_EBOOK",
+    label: "Abundance Abounds — eBook",
+    cents: 799,
+    books: ["abundance-abounds"],
+  },
+  "finding-greatest-joy-ebook": {
+    env: "STRIPE_PRICE_ID_FINDING_JOY_EBOOK",
+    label: "Finding Greatest Joy — eBook",
+    cents: 799,
+    books: ["finding-greatest-joy"],
+  },
+  "complete-digital-collection": {
+    env: "STRIPE_PRICE_ID_DIGITAL_COLLECTION",
+    label: "Conversations With My Inner Being — Complete Digital Collection",
+    cents: 1499,
+    books: [
+      "understanding-external-reflections",
+      "abundance-abounds",
+      "finding-greatest-joy",
+    ],
+  },
+};
+
+async function processDigitalOrder(
+  session: Stripe.Checkout.Session,
+  stripe: Stripe,
+  resend: Resend,
+  eventTime: number
+): Promise<void> {
+  const productKey = session.metadata?.product ?? "";
+  const product = DIGITAL_PRODUCTS[productKey];
+
+  if (!product) {
+    throw new Error("Unknown digital eBook product.");
+  }
+
+  const email =
+    session.customer_details?.email ?? session.customer_email;
+  const priceId = process.env[product.env];
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+
+  if (
+    session.payment_status !== "paid" ||
+    session.mode !== "payment" ||
+    !email ||
+    !priceId ||
+    !siteUrl ||
+    session.amount_total !== product.cents ||
+    session.currency !== "usd"
+  ) {
+    throw new Error("Digital purchase payment verification failed.");
+  }
+
+  const lineItems = await stripe.checkout.sessions.listLineItems(
+    session.id,
+    { limit: 5 }
+  );
+
+  const validLineItem = lineItems.data.some(
+    (item) =>
+      item.price?.id === priceId &&
+      item.quantity === 1 &&
+      item.amount_total === product.cents
+  );
+
+  if (!validLineItem) {
+    throw new Error("Digital purchase line item verification failed.");
+  }
+
+  const metadataBooks = (session.metadata?.digital_books ?? "")
+    .split(",")
+    .filter(Boolean);
+
+  if (
+    metadataBooks.length !== product.books.length ||
+    product.books.some((book) => !metadataBooks.includes(book))
+  ) {
+    throw new Error("Digital purchase entitlement verification failed.");
+  }
+
+  const { token, tokenHash } = createDownloadToken(session.id);
+  const paymentIntentId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : null;
+
+  const purchase = await prisma.purchase.upsert({
+    where: { stripeSessionId: session.id },
+    create: {
+      stripeSessionId: session.id,
+      stripePaymentIntentId: paymentIntentId,
+      email,
+      productName: `digital:${product.books.join(",")}`,
+      amountPaid: session.amount_total,
+      currency: session.currency,
+      paymentStatus: "paid",
+      downloadTokenHash: tokenHash,
+      downloadExpiresAt: new Date(
+        Date.now() + 7 * 24 * 60 * 60 * 1000
+      ),
+    },
+    update: {
+      stripePaymentIntentId: paymentIntentId,
+      email,
+      productName: `digital:${product.books.join(",")}`,
+      amountPaid: session.amount_total,
+      currency: session.currency,
+      paymentStatus: "paid",
+      downloadTokenHash: tokenHash,
+      downloadExpiresAt: new Date(
+        Date.now() + 7 * 24 * 60 * 60 * 1000
+      ),
+    },
+  });
+
+  if (purchase.emailSentAt) return;
+
+  const downloadLinks = product.books.map((book) => {
+    const url =
+      `${siteUrl}/api/ebook-download?token=${encodeURIComponent(token)}` +
+      `&book=${encodeURIComponent(book)}`;
+
+    const labels: Record<string, string> = {
+      "understanding-external-reflections":
+        "Understanding External Reflections",
+      "abundance-abounds": "Abundance Abounds",
+      "finding-greatest-joy": "Finding Greatest Joy",
+    };
+
+    return { book, url, label: labels[book] };
+  });
+
+  const amount = (product.cents / 100).toFixed(2);
+  const htmlLinks = downloadLinks
+    .map(
+      (link) =>
+        `<p style="margin:18px 0"><a href="${link.url}" style="background:#f2b24a;color:#071b33;padding:13px 20px;text-decoration:none;border-radius:8px;font-weight:bold">Download ${link.label}</a></p>`
+    )
+    .join("");
+
+  const textLinks = downloadLinks
+    .map((link) => `${link.label}\n${link.url}`)
+    .join("\n\n");
+
+  const publisherNotice = await resend.emails.send(
+    {
+      from: "Awakened Perspective Press <hello@awakenedperspectivepress.com>",
+      to: [publisherEmail],
+      replyTo: email,
+      subject: `New Digital eBook Order — ${product.label}`,
+      html: `
+        <h1>New Paid Digital Order</h1>
+        <p><strong>Product:</strong> ${htmlSafe(product.label)}</p>
+        <p><strong>Amount paid:</strong> $${amount} USD</p>
+        <p><strong>Customer:</strong> ${htmlSafe(email)}</p>
+        <p><strong>Stripe session:</strong> ${htmlSafe(session.id)}</p>
+        <p><strong>Books included:</strong> ${product.books.join(", ")}</p>
+      `,
+      text: [
+        "New Paid Digital Order",
+        `Product: ${product.label}`,
+        `Amount paid: $${amount} USD`,
+        `Customer: ${email}`,
+        `Stripe session: ${session.id}`,
+        `Books: ${product.books.join(", ")}`,
+      ].join("\n"),
+    },
+    { idempotencyKey: `publisher-order-${session.id}` }
+  );
+
+  if (publisherNotice.error) {
+    throw new Error(
+      "Publisher digital order notification failed: " +
+        publisherNotice.error.message
+    );
+  }
+
+  const customerEmail = await resend.emails.send(
+    {
+      from: "Awakened Perspective Press <hello@awakenedperspectivepress.com>",
+      to: [email],
+      subject: "Your Conversations With My Inner Being eBook purchase",
+      html: `
+        <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#071b33;line-height:1.6">
+          <h1>Your eBooks are ready</h1>
+          <p>Thank you for purchasing <strong>${htmlSafe(product.label)}</strong>.</p>
+          <p>Your secure PDF download link${downloadLinks.length === 1 ? " is" : "s are"} below. Each link expires in seven days.</p>
+          ${htmlLinks}
+          <p>If you have trouble downloading a book, reply to this email for assistance.</p>
+          <p>Awakened Perspective Press</p>
+        </div>
+      `,
+      text: [
+        "Your eBooks are ready.",
+        `Thank you for purchasing ${product.label}.`,
+        "Your secure PDF download links expire in seven days.",
+        "",
+        textLinks,
+        "",
+        "Awakened Perspective Press",
+      ].join("\n"),
+    },
+    { idempotencyKey: `digital-delivery-${session.id}` }
+  );
+
+  if (customerEmail.error) {
+    throw new Error(
+      "Digital eBook delivery email failed: " +
+        customerEmail.error.message
+    );
+  }
+
+  await prisma.purchase.update({
+    where: { stripeSessionId: session.id },
+    data: { emailSentAt: new Date() },
+  });
+
+  console.info(
+    "Digital eBook delivery email sent:",
+    session.id,
+    eventTime
+  );
+}
+
 export async function POST(request: Request) {
   const signature = request.headers.get("stripe-signature");
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -211,6 +451,11 @@ export async function POST(request: Request) {
       await processPhysicalOrder(session, stripe, resend);
       return NextResponse.json({ received: true });
     }
+
+if (session.metadata?.order_type === "digital_ebook") {
+  await processDigitalOrder(session, stripe, resend, event.created);
+  return NextResponse.json({ received: true });
+}
 
     if (
       session.payment_status !== "paid" ||
@@ -371,7 +616,7 @@ export async function POST(request: Request) {
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#071b33;line-height:1.6">
           <h1>Your eBook is ready</h1>
           <p>Thank you for purchasing <strong>Understanding External Reflections: An Unorthodox Conversation</strong>.</p>
-          <p>Use the secure link below to download the EPUB. This link expires in seven days.</p>
+          <p>Use the secure link below to download your PDF eBook. This link expires in seven days.</p>
           <p style="margin:28px 0">
             <a href="${downloadUrl}" style="background:#f2b24a;color:#071b33;padding:14px 22px;text-decoration:none;border-radius:8px;font-weight:bold">
               Download Your eBook

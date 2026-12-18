@@ -12,11 +12,56 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
+const DIGITAL_BOOKS: Record<
+  string,
+  { publicId: string; filename: string }
+> = {
+  "understanding-external-reflections": {
+    publicId: "Understanding_External_Reflections_eBook_l2hjrp",
+    filename: "Understanding-External-Reflections.pdf",
+  },
+  "abundance-abounds": {
+    publicId: "Abundance_Abounds_eBook_dgxjwm",
+    filename: "Abundance-Abounds.pdf",
+  },
+  "finding-greatest-joy": {
+    publicId: "Finding_Greatest_Joy_eBook_xj3dfd",
+    filename: "Finding-Greatest-Joy.pdf",
+  },
+};
+
+function getEntitledBooks(productName: string): string[] {
+  if (productName.startsWith("digital:")) {
+    return productName
+      .slice("digital:".length)
+      .split(",")
+      .filter((book) => book in DIGITAL_BOOKS);
+  }
+
+  // Backward compatibility for the original Book 1 eBook purchase.
+  if (
+    productName ===
+    "Understanding External Reflections — Instant eBook"
+  ) {
+    return ["understanding-external-reflections"];
+  }
+
+  return [];
+}
+
 export async function GET(request: Request) {
   try {
-    const token = new URL(request.url).searchParams.get("token");
+    const url = new URL(request.url);
+    const token = url.searchParams.get("token");
+    const requestedBook =
+      url.searchParams.get("book") ??
+      "understanding-external-reflections";
 
-    if (!token || !/^[a-f0-9]{64}$/i.test(token)) {
+    if (
+      !token ||
+      !/^[a-f0-9]{64}$/i.test(token) ||
+      !(requestedBook in DIGITAL_BOOKS)
+    ) {
       return new NextResponse("Invalid or expired download link.", {
         status: 404,
       });
@@ -39,19 +84,19 @@ export async function GET(request: Request) {
       });
     }
 
-    const publicId = process.env.CLOUDINARY_EBOOK_PUBLIC_ID;
+    const entitledBooks = getEntitledBooks(purchase.productName);
 
-    if (!publicId) {
-      console.error("Cloudinary EPUB public ID is not configured.");
-
-      return new NextResponse("Download temporarily unavailable.", {
-        status: 503,
+    if (!entitledBooks.includes(requestedBook)) {
+      return new NextResponse("This purchase does not include that book.", {
+        status: 403,
       });
     }
 
+    const book = DIGITAL_BOOKS[requestedBook];
+
     const downloadUrl = cloudinary.utils.private_download_url(
-      publicId,
-      "epub",
+      book.publicId,
+      "pdf",
       {
         resource_type: "raw",
         type: "upload",
@@ -67,36 +112,32 @@ export async function GET(request: Request) {
 
     if (!upstream.ok || !upstream.body) {
       console.error(
-        "Cloudinary EPUB retrieval failed:",
+        "Cloudinary PDF retrieval failed:",
+        requestedBook,
         upstream.status
       );
 
       return new NextResponse("Download temporarily unavailable.", {
         status: 503,
-        headers: {
-          "Cache-Control": "no-store",
-        },
+        headers: { "Cache-Control": "no-store" },
       });
     }
 
     return new Response(upstream.body, {
       status: 200,
       headers: {
-        "Content-Type": "application/epub+zip",
-        "Content-Disposition":
-          'attachment; filename="Understanding-External-Reflections.epub"',
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${book.filename}"`,
         "Cache-Control": "private, no-store, max-age=0",
         "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    console.error("Secure EPUB delivery failed:", error);
+    console.error("Secure PDF delivery failed:", error);
 
     return new NextResponse("Download temporarily unavailable.", {
       status: 503,
-      headers: {
-        "Cache-Control": "no-store",
-      },
+      headers: { "Cache-Control": "no-store" },
     });
   }
 }
