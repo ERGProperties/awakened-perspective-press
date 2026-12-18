@@ -557,56 +557,107 @@ export default function AwakenedPerspectivePressPage() {
           </div>
         </div>
       </section>
-
       
-      {/* FEATURED BOOK */}
+      {/* FEATURED DIGITAL COLLECTION */}
       <section className="bg-[#071b33] py-20 text-white md:py-24">
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-6 lg:grid-cols-[1fr_1fr]">
-          <div className="mx-auto w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-3 shadow-2xl">
+        <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 lg:grid-cols-[1fr_1fr]">
+          <div className="mx-auto w-full max-w-lg overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-3 shadow-2xl">
             <img
-              src="/understanding-external-reflections-hero.png"
-              alt="Understanding External Reflections by Gary Walker, a book about the journey from confusion to clarity"
+              src="/conversations-with-my-inner-being-hero.png"
+              alt="Conversations With My Inner Being — complete three-book collection by Gary Walker"
               className="h-auto w-full rounded-2xl"
             />
           </div>
 
           <div>
             <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-300">
-              Featured Book by Gary Walker
+              Featured Author Collection
             </p>
 
             <h2 className="mt-5 font-serif text-4xl font-bold leading-tight sm:text-5xl">
-              From Confusion to Clarity.
+              Three Books.
               <span className="mt-2 block italic text-amber-200">
-                Look Within. See Differently.
+                One Continuing Conversation.
               </span>
             </h2>
 
             <p className="mt-6 text-lg font-semibold text-amber-200">
-              Understanding External Reflections
-            </p>
-
-            <p className="mt-2 text-base font-medium text-stone-300">
-              A Dialogue with My Inner Being
+              Conversations With My Inner Being
             </p>
 
             <p className="mt-6 text-lg leading-8 text-stone-300">
-              What if the questions that confuse us could become the beginning
-              of a deeper understanding? In this personal exploration, Gary
-              Walker shares his experience of moving from confusion toward
-              clarity through a dialogue that helped him reconnect with
-              something within himself. It is an invitation to look inward,
-              question familiar assumptions, and discover a different
-              perspective.
+              What if the experiences of life were invitations to discover
+              something greater within yourself? Through three thought-provoking
+              books, Gary Walker explores the relationship between perspective,
+              abundance, and joy—inviting readers to look within, question
+              familiar beliefs, and discover new possibilities.
             </p>
 
-            <a
-              href="/understanding-external-reflections"
-              className="mt-8 inline-flex items-center justify-center rounded-full bg-amber-300 px-7 py-4 font-bold text-stone-950 transition hover:bg-amber-200"
-            >
-              Discover the Book
-              <ArrowRight className="ml-3 h-5 w-5" />
-            </a>
+            <div className="mt-8 space-y-4 border-y border-white/10 py-6">
+              <div>
+                <p className="font-serif text-xl font-semibold">
+                  Understanding External Reflections
+                </p>
+                <p className="mt-1 text-sm text-stone-400">
+                  A journey into perspective and the relationship between
+                  your inner world and external experiences.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-serif text-xl font-semibold">
+                  Abundance Abounds
+                </p>
+                <p className="mt-1 text-sm text-stone-400">
+                  An exploration of being, alignment, expression, and
+                  experiencing abundance.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-serif text-xl font-semibold">
+                  Finding Greatest Joy
+                </p>
+                <p className="mt-1 text-sm text-stone-400">
+                  A discovery of direction, internal shifts, and the
+                  experience of greater joy.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-7">
+              <p className="text-sm font-bold uppercase tracking-wider text-amber-300">
+                Complete Digital Collection
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-baseline gap-3">
+                <span className="font-serif text-5xl font-bold text-white">
+                  $14.99
+                </span>
+                <span className="text-lg text-stone-400 line-through">
+                  $23.97
+                </span>
+              </div>
+
+              <p className="mt-2 text-sm font-semibold text-amber-200">
+                Save $8.98 — over 37% off the individual eBook prices.
+              </p>
+
+              <p className="mt-3 text-sm leading-6 text-stone-400">
+                All three books delivered as downloadable PDF eBooks.
+                Prefer one at a time? Individual eBooks are $7.99 each.
+              </p>
+            </div>
+
+            <div className="mt-8 flex flex-col gap-4 sm:flex-row">
+              <a
+                href="/digital-collection"
+                className="inline-flex items-center justify-center rounded-full bg-amber-300 px-7 py-4 font-bold text-stone-950 transition hover:bg-amber-200"
+              >
+                Explore the Complete Collection
+                <ArrowRight className="ml-3 h-5 w-5" />
+              </a>
+            </div>
           </div>
         </div>
       </section>
