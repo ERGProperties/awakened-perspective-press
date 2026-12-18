@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Script from "next/script";
 import StructuredData from "@/components/StructuredData";
+import MetaPageView from "@/components/MetaPageView";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -131,9 +132,10 @@ export default function RootLayout({
     >
       <body className="min-h-screen flex flex-col">
         <StructuredData />
+        <MetaPageView />
 
         {children}
-
+        
         {/* Google Ads Tag */}
         <Script
           src="https://www.googletagmanager.com/gtag/js?id=AW-18497917004"
